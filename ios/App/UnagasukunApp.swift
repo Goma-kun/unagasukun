@@ -178,6 +178,17 @@ enum Shot {
         return false
         #endif
     }
+    /// `-UKShotViewer 1` 最初に出てきた添付の画像を、大きい表示で開いた状態にする。
+    /// `-UKShotEdit 名前` と一緒に付けると、編集画面を下げずに「画像」の欄が見える位置で止める
+    static var viewer: Bool {
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: "UKShotViewer")
+        #else
+        return false
+        #endif
+    }
+    /// 大きい表示をもう開いたか（小さい絵の並びが画面に複数あっても、開くのは最初の 1 つだけ）
+    @MainActor static var viewerOpened = false
 }
 
 #if os(iOS)

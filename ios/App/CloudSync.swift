@@ -94,6 +94,40 @@ final class CloudSync {
         return snapshot
     }
 
+    // MARK: - 予定に付けた画像
+
+    /// 画像は 1 枚ずつ別のレコードに、ファイル（CKAsset）として置く。記録の JSON には混ぜない。
+    /// **探すときは必ず名前で直接取る**（検索を使うと、iCloud 側に索引の設定が要る）
+    private let imageType = "Image"
+    private func imageID(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: "image-" + name) }
+
+    func uploadImage(name: String, file: URL) async throws {
+        let record = CKRecord(recordType: imageType, recordID: imageID(name))
+        record["file"] = CKAsset(fileURL: file)
+        do {
+            _ = try await db.save(record)
+        } catch let error as CKError where error.code == .serverRecordChanged {
+            // もう上がっている（名前は中身から決まるので、同じ名前なら同じ画像）
+        }
+    }
+
+    /// 取ってきたファイルの仮の置き場を返す。まだ上がっていなければ nil（次の同期でまた見に行く）
+    func downloadImage(name: String) async throws -> URL? {
+        do {
+            return (try await db.record(for: imageID(name))["file"] as? CKAsset)?.fileURL
+        } catch let error as CKError where error.code == .unknownItem {
+            return nil
+        }
+    }
+
+    func deleteImage(name: String) async throws {
+        do {
+            _ = try await db.deleteRecord(withID: imageID(name))
+        } catch let error as CKError where error.code == .unknownItem {
+            // もう消えている
+        }
+    }
+
     private static func decode(_ record: CKRecord) -> Snapshot? {
         guard let data = record["data"] as? Data else { return nil }
         return try? JSONDecoder().decode(Snapshot.self, from: data)

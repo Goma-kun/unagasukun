@@ -289,3 +289,44 @@ final class TagTests: XCTestCase {
         XCTAssertEqual(NotificationPlan.title(of: item, tagNames: [:]), "牛乳")
     }
 }
+
+final class AttachmentsTests: XCTestCase {
+
+    func testFileNameComesFromContent() {
+        let a = Attachments.fileName(for: Data("abc".utf8))
+        XCTAssertEqual(a, Attachments.fileName(for: Data("abc".utf8)), "同じ中身は同じ名前")
+        XCTAssertNotEqual(a, Attachments.fileName(for: Data("abd".utf8)))
+        XCTAssertTrue(Attachments.isValidName(a))
+    }
+
+    /// 同期で届いた名前をパスに使うので、形の違うものは通さない
+    func testRejectsNamesThatCouldLeaveTheFolder() {
+        for bad in ["../../snapshot.json", "a.jpg", String(repeating: "g", count: 32) + ".jpg",
+                    String(repeating: "a", count: 31) + "/.jpg", String(repeating: "A", count: 32) + ".jpg"] {
+            XCTAssertFalse(Attachments.isValidName(bad), bad)
+        }
+    }
+
+    func testItemKeepsImagesThroughJSONAndDropsBadNames() throws {
+        let good = Attachments.fileName(for: Data("x".utf8))
+        let json = #"{"id":"i1","label":"読む","images":["\#(good)","../evil.jpg"]}"#
+        let item = try JSONDecoder().decode(Item.self, from: Data(json.utf8))
+        XCTAssertEqual(item.images, [good])
+        let back = try JSONDecoder().decode(Item.self, from: JSONEncoder().encode(item))
+        XCTAssertEqual(back.images, [good])
+        // 画像の無い予定はこれまでと同じ形（キーごと無い）
+        let plain = try JSONDecoder().decode(Item.self, from: Data(#"{"id":"i2"}"#.utf8))
+        XCTAssertNil(plain.images)
+        XCTAssertFalse(String(data: try JSONEncoder().encode(plain), encoding: .utf8)!.contains("images"))
+    }
+
+    func testPlanDownloadsUploadsAndRemoves() {
+        let n = (0..<5).map { Attachments.fileName(for: Data("\($0)".utf8)) }
+        let schedule = [Item(id: "a", images: [n[0], n[1]]), Item(id: "b", images: [n[2]])]
+        let plan = Attachments.plan(schedule: schedule, local: [n[1], n[2], n[3], n[4]],
+                                    uploaded: [n[2]], fresh: [n[4]])
+        XCTAssertEqual(plan.download, [n[0]], "ほかの端末で付けた分を取ってくる")
+        XCTAssertEqual(plan.upload, [n[1]], "まだ上げていない分だけ上げる")
+        XCTAssertEqual(plan.remove, [n[3]], "使われていない分を消す。付けたばかりの分は残す")
+    }
+}

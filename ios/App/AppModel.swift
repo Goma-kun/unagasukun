@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
     /// 通知を押して開いたときに、そのカードへ連れていって光らせる相手。
     /// 数秒で自分から消える（ずっと光っていると、次に開いたときに何の印か分からなくなる）
     @Published var highlightedId: String? = nil
+    /// 同期で画像が届くたびに 1 つ進む。小さい絵がこれを見て読み直す
+    @Published private(set) var imageTick = 0
 
     /// カレンダーの選択日で新規登録するときのひな型（その日の「1回だけ」）。選んでいなければ nil
     var presetForCalendarDay: Item? {
@@ -86,8 +88,12 @@ final class AppModel: ObservableObject {
     /// iCloud と揃える。**取ってきて混ぜてから上げる**。片方を捨てない
     func syncNow() async {
         if Shot.fakeSync { syncState = .ok(Date()); return }
-        guard syncEnabled else { syncState = .off; return }
-        if let blocked = await cloud.availability() { syncState = blocked; return }
+        guard syncEnabled else { syncState = .off; await syncImages(remote: false); return }
+        if let blocked = await cloud.availability() {
+            syncState = blocked
+            await syncImages(remote: false)
+            return
+        }
 
         syncState = .syncing
         do {
@@ -106,10 +112,60 @@ final class AppModel: ObservableObject {
             syncState = .ok(Date())
             // ほかの端末で休みにした予定の再開日が、もう来ているかもしれない
             wakeResumed()
+            await syncImages(remote: true)
         } catch {
             // 圏外などで失敗しても、手元は普通に使える
             syncState = .failed(String(localized: "同期できませんでした。次に開いたときにやり直します"))
         }
+    }
+
+    // MARK: - 予定に付けた画像
+
+    private var imageSyncing = false
+    private static let imagesOnServerKey = "imagesOnServer"
+
+    /// 画像の置き場をそろえる：ほかの端末で付けた分を取ってくる・こちらで付けた分を上げる・
+    /// どの予定も使わなくなった分を消す。予定（snapshot）の同期が済んだあとに呼ぶ。
+    /// 失敗した分は覚えておかないので、次の同期でもう一度やる
+    /// - Parameter remote: iCloud に触ってよいか。同期オフ・未サインインのときは手元の片づけだけ
+    private func syncImages(remote: Bool) async {
+        guard !imageSyncing else { return }
+        imageSyncing = true
+        defer { imageSyncing = false }
+
+        let d = UserDefaults.standard
+        // iCloud にあると分かっている名前（この端末が上げた・取ってきた）
+        var known = Set(d.stringArray(forKey: Self.imagesOnServerKey) ?? [])
+        let plan = Attachments.plan(schedule: snapshot.schedule, local: ImageStore.names(),
+                                    uploaded: known, fresh: ImageStore.fresh)
+        var arrived = false
+
+        if remote {
+            for name in plan.download {
+                if let tmp = try? await cloud.downloadImage(name: name), ImageStore.adopt(name, from: tmp) {
+                    known.insert(name)
+                    arrived = true
+                }
+            }
+            for name in plan.upload {
+                guard let file = ImageStore.url(name) else { continue }
+                if (try? await cloud.uploadImage(name: name, file: file)) != nil { known.insert(name) }
+            }
+        }
+        for name in plan.remove {
+            // 通信を待っているあいだに、また付け直されたかもしれない
+            guard !Attachments.referenced(snapshot.schedule).contains(name),
+                  !ImageStore.fresh.contains(name) else { continue }
+            if known.contains(name) {
+                // iCloud から消せたときだけ手元も消す（消せなければ次の同期でやり直す）
+                guard remote, (try? await cloud.deleteImage(name: name)) != nil else { continue }
+                known.remove(name)
+            }
+            ImageStore.remove(name)
+        }
+
+        d.set(known.sorted(), forKey: Self.imagesOnServerKey)
+        if arrived { imageTick += 1 }
     }
 
     /// 同期で書き換える直前に残した控え（新しい順）

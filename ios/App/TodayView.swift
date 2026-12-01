@@ -416,6 +416,10 @@ private struct TodoCard: View {
                 }
             }
 
+            if let images = entry.item.images, !images.isEmpty {
+                AttachmentStrip(names: images, size: CGSize(width: 84, height: 112))
+            }
+
             // 済ませたのに付け忘れた日を、あとから「できた」にする入口。
             // ふりかえりまで行かなくても今日のカードから直せる（2026-09-22 本人指摘）
             if !pastCandidates.isEmpty {
@@ -514,6 +518,12 @@ private struct TodoCard: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("できた")
+            }
+
+            // 画像は行の下に並べる。上の行は丸ごと「編集」のボタンなので、中に置くと押し分けられない
+            if let images = entry.item.images, !images.isEmpty {
+                AttachmentStrip(names: images)
+                    .padding(.leading, timeColumn + 10)
             }
 
             if askRaw != AskAI.off.rawValue {
@@ -888,6 +898,16 @@ private struct RegisteredRow: View {
                     .foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 0)
+            if let n = item.images?.count, n > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "photo")
+                    Text("\(n)").monospacedDigit()
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("画像 \(n) 枚")
+            }
             if !item.enabled && !ended {
                 Text(restText)
                     .font(.system(size: 11))

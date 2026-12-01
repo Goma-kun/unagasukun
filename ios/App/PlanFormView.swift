@@ -28,6 +28,8 @@ struct PlanFormView: View {
     @State private var label = ""
     /// 詳細メモ（任意）。拡張機能と同じ項目で、今日のカードと通知の本文に出す
     @State private var detail = ""
+    /// 添付した画像の名前（スクリーンショットなど）。今日のカードに小さく出る
+    @State private var images: [String] = []
     @State private var mode: Repeat = .once
     @State private var time = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date())!
     @State private var noTime = false
@@ -143,7 +145,7 @@ struct PlanFormView: View {
                                 proxy.scrollTo("form-repeat", anchor: .center)
                             }
                         }
-                        if Shot.editLabel != nil {
+                        if Shot.editLabel != nil && !Shot.viewer {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                                 proxy.scrollTo("form-end", anchor: .bottom)
                             }
@@ -224,6 +226,14 @@ struct PlanFormView: View {
                         }
                 } header: {
                     Text("詳細")
+                }
+
+                Section {
+                    AttachmentField(names: $images)
+                } header: {
+                    Text("画像")
+                } footer: {
+                    Text("スクリーンショットなどを \(Attachments.maxPerItem) 枚まで付けられます。今日の予定に小さく出て、押すと大きく読めます。")
                 }
 
                 Section {
@@ -355,6 +365,7 @@ struct PlanFormView: View {
         guard let item = editing ?? preset else { return }
         label = item.label
         detail = item.detail ?? ""
+        images = item.images ?? []
         tagId = item.tagId
         enabled = item.enabled
         hasResume = false
@@ -582,6 +593,7 @@ struct PlanFormView: View {
         item.targetMin = editing?.targetMin
         let memo = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         item.detail = memo.isEmpty ? nil : memo
+        item.images = images.isEmpty ? nil : images
         item.tagId = tagId
         if noTime {
             item.anytime = true
