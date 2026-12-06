@@ -369,6 +369,9 @@ private struct TodoCard: View {
         )
         .shadow(color: highlighted ? Theme.accent.opacity(0.55) : .clear, radius: highlighted ? 8 : 0)
         .animation(.easeInOut(duration: 0.3), value: highlighted)
+        // カードを長押ししても、⋯ と同じ操作が出る（⋯ を押さないと出ないのは気づきにくい・2026-12-06 本人指摘）
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: radius))
+        .contextMenu { menuItems(pastCandidates, longPress: true) }
     }
 
     // MARK: 大きいカード（いまやる 1 件）
@@ -553,11 +556,12 @@ private struct TodoCard: View {
         model.record(entry.item, .skip, now: now)
     }
 
-    /// ⋯ のメニュー。畳んだ行では、大きいカードにあるボタンの代わりをここに入れる
-    private func menu(_ pastCandidates: [String]) -> some View {
+    /// ⋯ と、カードの長押しで出す操作。長押しのほうは、大きいカードでも「できた」「今日は休む」を入れる
+    @ViewBuilder
+    private func menuItems(_ pastCandidates: [String], longPress: Bool) -> some View {
         let yesterday = Logic.dateKey(Logic.day(now, plus: -1))
-        return Menu {
-            if !focus {
+        if longPress { Button { markDone() } label: { Label("できた", systemImage: "checkmark.circle") } }
+            if !focus || longPress {
                 Button { markSkip() } label: { Label("今日は休む", systemImage: "moon.zzz") }
                 if !pastCandidates.isEmpty {
                     Menu("前にできていた") {
@@ -583,6 +587,12 @@ private struct TodoCard: View {
                 Button { model.setLater(entry.item, minutes: nil, now: now) } label: { Label("もう一度のお知らせをやめる", systemImage: "bell.slash") }
             }
             Button { onEdit(entry.item) } label: { Label("編集", systemImage: "pencil") }
+    }
+
+    /// ⋯ のメニュー。畳んだ行では、大きいカードにあるボタンの代わりをここに入れる
+    private func menu(_ pastCandidates: [String]) -> some View {
+        return Menu {
+            menuItems(pastCandidates, longPress: false)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17, weight: .semibold))
