@@ -42,6 +42,31 @@ final class ForegroundNotificationPresenter: NSObject, UNUserNotificationCenterD
         let content = response.notification.request.content
         let id = content.userInfo["itemId"] as? String
         let title = content.title
+        // 通知を長押しして選んだ操作。アプリは開かず、裏で受け取る
+        if let id, let action = Nudges.Action(rawValue: response.actionIdentifier) {
+            let now = Date()
+            switch action {
+            case .done: Nudges.queueDone(id, on: Logic.dateKey(now))
+            case .first: Nudges.setFirst(id, now: now)
+            case .later60, .later180:
+                let at = now.addingTimeInterval(Double(action == .later60 ? 60 : 180) * 60)
+                Nudges.setLater(id, at: at, now: now)
+                // アプリが開かれて張り直されるまでのぶんを、ここで 1 件だけ予約しておく
+                let again = UNMutableNotificationContent()
+                again.title = content.title
+                again.body = content.body
+                again.sound = content.sound
+                again.userInfo = content.userInfo
+                again.categoryIdentifier = Nudges.category
+                center.add(UNNotificationRequest(identifier: "later:\(id)", content: again,
+                                                 trigger: UNTimeIntervalNotificationTrigger(timeInterval: at.timeIntervalSinceNow, repeats: false)))
+            }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Nudges.changed, object: nil)
+                completionHandler()
+            }
+            return
+        }
         DispatchQueue.main.async {
             if let id {
                 MainActor.assumeIsolated {
@@ -51,6 +76,96 @@ final class ForegroundNotificationPresenter: NSObject, UNUserNotificationCenterD
             }
             completionHandler()
         }
+    }
+}
+
+/// 通知を長押しして選ぶ「先にやる」「あとでもう一度」。**この端末の中だけに持つ（同期しない）。**
+/// 通知がいくつも同時に来たとき、どれからやるかをその場で決められるように（2026-12-06 本人要望）
+enum Nudges {
+    static let category = "uk.plan"
+    static let changed = Notification.Name("UKNudgesChanged")
+    private static let key = "UKNudges"
+
+    enum Action: String {
+        case done = "uk.done", first = "uk.first", later60 = "uk.later60", later180 = "uk.later180"
+    }
+
+    struct State: Codable, Equatable {
+        /// first はその日かぎり
+        var day = ""
+        /// 先にやるもの。選んだ順＝やる順
+        var first: [String] = []
+        /// もう一度知らせる時刻（予定の id → ミリ秒）
+        var later: [String: Double] = [:]
+        /// アプリが動いていないときに「できた」を押したぶん（予定の id → 日付）。次に開いたとき記録に入れる
+        var done: [String: String] = [:]
+    }
+
+    static func load(now: Date = Date()) -> State {
+        var s = UserDefaults.standard.string(forKey: key).flatMap { try? JSONDecoder().decode(State.self, from: Data($0.utf8)) } ?? State()
+        let today = Logic.dateKey(now)
+        if s.day != today { s.day = today; s.first = [] }
+        s.later = s.later.filter { $0.value > Logic.ms(now) }
+        return s
+    }
+
+    private static func save(_ s: State) {
+        // 文字で持つ（確認のとき、起動の引数 -UKNudges '{…}' で差し替えられるように）
+        if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(String(decoding: d, as: UTF8.self), forKey: key) }
+    }
+
+    /// 通知に出す操作を iOS に登録する。起動のたびに呼ぶ
+    static func register() {
+        func action(_ a: Action, _ title: String, _ symbol: String) -> UNNotificationAction {
+            UNNotificationAction(identifier: a.rawValue, title: title, options: [], icon: UNNotificationActionIcon(systemImageName: symbol))
+        }
+        let actions = [
+            action(.done, String(localized: "できた"), "checkmark.circle"),
+            action(.first, String(localized: "先にやる"), "arrow.up.to.line"),
+            action(.later60, String(localized: "1 時間後にもう一度"), "clock"),
+            action(.later180, String(localized: "3 時間後にもう一度"), "clock.arrow.circlepath"),
+        ]
+        UNUserNotificationCenter.current().setNotificationCategories(
+            [UNNotificationCategory(identifier: category, actions: actions, intentIdentifiers: [], options: [])])
+    }
+
+    static func setFirst(_ id: String, now: Date = Date()) {
+        var s = load(now: now)
+        s.later[id] = nil
+        if !s.first.contains(id) { s.first.append(id) }
+        save(s)
+    }
+
+    static func setLater(_ id: String, at: Date, now: Date = Date()) {
+        var s = load(now: now)
+        s.first.removeAll { $0 == id }
+        s.later[id] = Logic.ms(at)
+        save(s)
+    }
+
+    /// 先にやる・あとでもう一度を外す（記録を付けたとき、自分でやめたとき）
+    static func clear(_ id: String, now: Date = Date()) {
+        var s = load(now: now)
+        guard s.first.contains(id) || s.later[id] != nil else { return }
+        s.first.removeAll { $0 == id }
+        s.later[id] = nil
+        save(s)
+    }
+
+    static func queueDone(_ id: String, on key: String, now: Date = Date()) {
+        var s = load(now: now)
+        s.first.removeAll { $0 == id }
+        s.later[id] = nil
+        s.done[id] = key
+        save(s)
+    }
+
+    /// たまっていた「できた」を取り出して空にする
+    static func takeDone(now: Date = Date()) -> [String: String] {
+        var s = load(now: now)
+        let out = s.done
+        if !out.isEmpty { s.done = [:]; save(s) }
+        return out
     }
 }
 
@@ -96,6 +211,8 @@ struct Notifier {
             content.sound = UNNotificationSound(named: UNNotificationSoundName("unagasu.caf"))
             // どの予定の通知かを持たせる。押したときにそのカードへ連れていくのに使う
             content.userInfo = ["itemId": p.itemId]
+            // 長押しで「できた・先にやる・あとでもう一度」を選べるようにする
+            content.categoryIdentifier = Nudges.category
 
             let parts = Calendar.current.dateComponents(
                 [.year, .month, .day, .hour, .minute], from: p.fireAt

@@ -569,6 +569,19 @@ private struct TodoCard: View {
                     }
                 }
             }
+            // 通知の長押しと同じことを、ここからも選べる
+            let nudge = model.nudge(for: entry.item, now: now)
+            if nudge.rank == nil {
+                Button { model.setFirst(entry.item, true, now: now) } label: { Label("先にやる", systemImage: "arrow.up.to.line") }
+            } else {
+                Button { model.setFirst(entry.item, false, now: now) } label: { Label("先にやるのをやめる", systemImage: "arrow.uturn.backward") }
+            }
+            if nudge.later == nil {
+                Button { model.setLater(entry.item, minutes: 60, now: now) } label: { Label("1 時間後にもう一度", systemImage: "clock") }
+                Button { model.setLater(entry.item, minutes: 180, now: now) } label: { Label("3 時間後にもう一度", systemImage: "clock.arrow.circlepath") }
+            } else {
+                Button { model.setLater(entry.item, minutes: nil, now: now) } label: { Label("もう一度のお知らせをやめる", systemImage: "bell.slash") }
+            }
             Button { onEdit(entry.item) } label: { Label("編集", systemImage: "pencil") }
         } label: {
             Image(systemName: "ellipsis")
@@ -644,6 +657,9 @@ private struct TodoCard: View {
     /// 状態の印に出す言葉（進行中・未対応・今日が目安 など）
     private var states: [String] {
         var out: [String] = []
+        let nudge = model.nudge(for: entry.item, now: now)
+        if let r = nudge.rank { out.append(String(localized: "\(r) 番目にやる")) }
+        if let at = nudge.later { out.append(String(localized: "\(at.formatted(date: .omitted, time: .shortened)) にもう一度")) }
         switch entry.group {
         case .active: out.append(String(localized: "進行中"))
         case .overdue: out.append(String(localized: "未対応"))

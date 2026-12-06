@@ -15,6 +15,7 @@ struct UnagasukunApp: App {
 
     init() {
         UNUserNotificationCenter.current().delegate = Self.presenter
+        Nudges.register()
     }
 
     var body: some Scene {

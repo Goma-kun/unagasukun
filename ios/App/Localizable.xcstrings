@@ -2467,6 +2467,76 @@
           }
         }
       }
+    },
+    "先にやる": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do this first"
+          }
+        }
+      }
+    },
+    "1 時間後にもう一度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remind me in 1 hour"
+          }
+        }
+      }
+    },
+    "3 時間後にもう一度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remind me in 3 hours"
+          }
+        }
+      }
+    },
+    "%lld 番目にやる": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No. %lld to do"
+          }
+        }
+      }
+    },
+    "%@ にもう一度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Again at %@"
+          }
+        }
+      }
+    },
+    "先にやるのをやめる": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop doing this first"
+          }
+        }
+      }
+    },
+    "もう一度のお知らせをやめる": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel the reminder"
+          }
+        }
+      }
     }
   }
 }

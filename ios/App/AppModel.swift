@@ -60,6 +60,45 @@ final class AppModel: ObservableObject {
         self.syncEnabled = d.object(forKey: "syncEnabled") as? Bool ?? true
         startPolling()
         wakeResumed()
+        // 通知の長押しで選んだ操作を受け取る
+        nudgeObserver = NotificationCenter.default.addObserver(forName: Nudges.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyNudges() }
+        }
+        applyNudges()
+    }
+
+    private var nudgeObserver: NSObjectProtocol?
+
+    /// 通知から届いた「できた」を記録に入れ、並びと通知を新しくする
+    func applyNudges(now: Date = Date()) {
+        let done = Nudges.takeDone(now: now)
+        var changed = false
+        for (id, key) in done where snapshot.schedule.contains(where: { $0.id == id }) {
+            snapshot.setMark(.done, item: id, on: key)
+            changed = true
+        }
+        if changed { commit() } else { objectWillChange.send(); reschedule(now: now) }
+    }
+
+    /// 「先にやる」の順番（1 から）と、「あとでもう一度」の時刻
+    func nudge(for item: Item, now: Date = Date()) -> (rank: Int?, later: Date?) {
+        let s = Nudges.load(now: now)
+        return (s.first.firstIndex(of: item.id).map { $0 + 1 },
+                s.later[item.id].map { Date(timeIntervalSince1970: $0 / 1000) })
+    }
+
+    func setFirst(_ item: Item, _ on: Bool, now: Date = Date()) {
+        if on { Nudges.setFirst(item.id, now: now) } else { Nudges.clear(item.id, now: now) }
+        objectWillChange.send()
+        reschedule(now: now)
+    }
+
+    /// minutes が nil なら、もう一度のお知らせをやめる
+    func setLater(_ item: Item, minutes: Int?, now: Date = Date()) {
+        if let minutes { Nudges.setLater(item.id, at: now.addingTimeInterval(Double(minutes) * 60), now: now) }
+        else { Nudges.clear(item.id, now: now) }
+        objectWillChange.send()
+        reschedule(now: now)
     }
 
     /// 再開日が来た休み中の予定を戻す。起動・前面に戻ったとき・時計が進んだとき・同期のあとに呼ぶ
@@ -215,8 +254,16 @@ final class AppModel: ObservableObject {
     // MARK: - 読むほう
 
     func today(now: Date = Date()) -> (todo: [TodayEntry], done: [TodayEntry]) {
-        Today.entries(schedule: snapshot.schedule, records: snapshot.records, now: now,
-                      tagOrder: snapshot.tags.map(\.id))
+        let r = Today.entries(schedule: snapshot.schedule, records: snapshot.records, now: now,
+                              tagOrder: snapshot.tags.map(\.id))
+        // 通知で選んだ「先にやる」を選んだ順に一番上へ、「あとでもう一度」は下へ（この端末だけの並び）
+        let n = Nudges.load(now: now)
+        guard !n.first.isEmpty || !n.later.isEmpty else { return r }
+        let firsts = n.first.compactMap { id in r.todo.first { $0.item.id == id } }
+        let laters = r.todo.filter { n.later[$0.item.id] != nil && !n.first.contains($0.item.id) }
+            .sorted { (n.later[$0.item.id] ?? 0) < (n.later[$1.item.id] ?? 0) }
+        let rest = r.todo.filter { !n.first.contains($0.item.id) && n.later[$0.item.id] == nil }
+        return (firsts + rest + laters, r.done)
     }
 
     func streak(for item: Item, now: Date = Date()) -> Int {
@@ -374,6 +421,7 @@ final class AppModel: ObservableObject {
     }
 
     func record(_ item: Item, _ mark: Mark, now: Date = Date()) {
+        Nudges.clear(item.id, now: now)
         snapshot.setMark(mark, item: item.id, on: Logic.dateKey(now))
         commit()
     }
@@ -463,6 +511,16 @@ final class AppModel: ObservableObject {
             preNoticeOn: preNoticeOn, preNoticeMin: preNoticeMin,
             tagNames: Dictionary(uniqueKeysWithValues: tags.map { ($0.id, $0.name) })
         )
-        Task { await notifier.replaceAll(with: plan) }
+        // 「あとでもう一度」のぶんを足す（張り直しで消えないように）。もう記録が付いた予定には出さない
+        let names = Dictionary(uniqueKeysWithValues: tags.map { ($0.id, $0.name) })
+        let today = snapshot.records[Logic.dateKey(now)] ?? [:]
+        let again: [PlannedNotification] = Nudges.load(now: now).later.compactMap { id, ms in
+            guard today[id] == nil, let item = snapshot.schedule.first(where: { $0.id == id }) else { return nil }
+            return PlannedNotification(id: "later:\(id)", itemId: id, kind: .main,
+                                       fireAt: Date(timeIntervalSince1970: ms / 1000),
+                                       title: NotificationPlan.title(of: item, tagNames: names), detail: item.detail)
+        }
+        let all = (again + plan).sorted { $0.fireAt < $1.fireAt }.prefix(NotificationPlan.iosPendingLimit)
+        Task { await notifier.replaceAll(with: Array(all)) }
     }
 }
